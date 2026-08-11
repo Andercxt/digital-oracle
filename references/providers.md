@@ -1,6 +1,6 @@
 # Provider API 速查
 
-所有 provider 零 API key。YahooPriceProvider 和 YFinanceProvider 需要 `pip install yfinance`。
+除 FredProvider 需要免费 API key（设环境变量 `FRED_API_KEY`）外，所有 provider 零 API key。YahooPriceProvider 和 YFinanceProvider 需要 `pip install yfinance`。
 
 ```python
 from digital_oracle import (
@@ -19,6 +19,8 @@ from digital_oracle import (
     FearGreedProvider,
     EastmoneyProvider, EastmoneyQuoteQuery, EastmoneyKlineQuery,
     EastmoneyFundFlowQuery, EastmoneySectorFlowQuery,
+    FredProvider, FredSeriesQuery, FredSearchQuery,   # 需要免费 FRED_API_KEY
+    YahooQuoteProvider, QuoteSnapshotQuery,           # 批量盘中快照，纯 stdlib
     CMEFedWatchProvider,                      # 当前被 CME 反爬 403，改用 Kalshi KXFED
 )
 ```
@@ -488,3 +490,59 @@ meetings = fw.get_probabilities()
 ```
 
 **注意：** CME endpoint 可能偶尔不可用。如果失败，可用 Kalshi `KXFED` 系列作为备选获取利率概率。
+
+## FredProvider
+
+圣路易斯联储 FRED 官方经济数据，80 万条时间序列：VIX 收盘、高收益债利差、期限利差、通胀预期、CPI 等。**需要免费 API key**（https://fredaccount.stlouisfed.org/apikeys ）：设环境变量 `FRED_API_KEY`，或传 `FredProvider(api_key="...")`。key 只作为查询参数发往 `api.stlouisfed.org`，不得写进任何仓库。
+
+```python
+fred = FredProvider()  # 默认读 FRED_API_KEY 环境变量
+
+series = fred.get_series(FredSeriesQuery(
+    series_id="VIXCLS",       # 见下方常用 series
+    observation_start=None,   # "YYYY-MM-DD"，可选
+    observation_end=None,
+    limit=30,
+    sort_order="desc",        # "asc" / "desc"
+))
+# 返回 FredSeries：series_id, title, frequency, units, observations
+# series.observations   # tuple[FredObservation]，o.date / o.value；缺失值 "." 已自动跳过
+# series.latest         # 日期最新的一个观测（FredObservation 或 None）
+
+latest = fred.get_latest("BAMLH0A0HYM2")   # 便捷方法：最新一个非缺失观测，不拉元数据
+
+results = fred.search_series(FredSearchQuery(search_text="high yield spread", limit=10))
+# 返回 list[FredSeriesInfo]：series_id, title, frequency, units,
+# observation_start, observation_end, popularity
+```
+
+**常用 series：** `VIXCLS`（VIX 收盘）、`BAMLH0A0HYM2`（高收益 OAS）、`T10Y2Y`（10Y-2Y 利差）、`T10Y3M`、`T10YIE`（10 年盈亏平衡通胀）、`CPIAUCSL`（CPI）、`ICSA`（初请失业金）。
+
+**注意：** FRED 是官方发布口径，不是盘中数据——`VIXCLS` 为日收盘、CPI 为月度且滞后发布。`get_series` 默认额外拉一次元数据（title/frequency/units）；元数据失败不影响观测值返回。
+
+## YahooQuoteProvider
+
+批量盘中快照，纯 stdlib（不需要 yfinance）。一次并发取 N 个标的的现价、前收、开盘、日内高低、成交量和报价时间戳——组合报告的行情截面场景就用它，替代逐标的拉历史 K 线。
+
+```python
+quotes = YahooQuoteProvider()
+
+batch = quotes.get_snapshots(QuoteSnapshotQuery(
+    symbols=("SPY", "QQQ", "^VIX", "GC=F", "MSFT"),  # ^ 指数等符号自动 URL 编码
+    max_workers=None,        # 默认 = len(symbols)
+    timeout_seconds=None,    # 整批 wall-clock 上限
+))
+# batch.quotes: dict[symbol, QuoteSnapshot]
+# batch.errors: dict[symbol, str] —— 单标的失败不影响其余
+# batch.ok: errors 为空时 True
+
+snap = batch.get("SPY")
+# snap.price, snap.previous_close, snap.open, snap.day_high, snap.day_low,
+# snap.volume, snap.market_time_unix, snap.currency, snap.exchange
+snap.change_from_close()   # 昨收至当前（小数）；缺前收时 None
+snap.change_from_open()    # 开盘至当前
+
+single = quotes.get_snapshot("NVDA")   # 单标的版本
+```
+
+**注意：** `previous_close` 优先取上一常规时段收盘（`meta.previousClose`），缺失时回退 `chartPreviousClose`；`open` 优先 `meta.regularMarketOpen`，回退当日首个非空 K 线开盘。数据与 YahooPriceProvider 同源（Yahoo v8 chart），二者只能算**一个**来源，不能互当独立确认。

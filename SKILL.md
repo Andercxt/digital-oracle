@@ -57,6 +57,7 @@ Based on question type, select from the signal menu below. **Don't use just one 
 - Deribit: BTC futures basis (risk appetite proxy)
 - CoinGecko: Crypto total market cap + BTC dominance (risk appetite proxy)
 - FearGreedProvider: CNN Fear & Greed Index (7 price signals composite → 0-100)
+- FRED: VIX close (`VIXCLS`), high-yield OAS (`BAMLH0A0HYM2`), 10Y-2Y (`T10Y2Y`), breakeven inflation (`T10YIE`), CPI (`CPIAUCSL`), jobless claims (`ICSA`) — structured official series; prefer over web search for these numbers
 - Kalshi `KXFED` series: FOMC rate-decision contracts. (Use this for the rate path — CMEFedWatchProvider is currently 403-blocked by CME's bot protection from every host tested.)
 - Polymarket: Recession-related contracts, central bank rate path
 - Currencies: DXY/dollar strength, emerging market currencies
@@ -144,6 +145,8 @@ from digital_oracle import (
     FearGreedProvider,
     EastmoneyProvider, EastmoneyQuoteQuery, EastmoneyKlineQuery,
     EastmoneyFundFlowQuery, EastmoneySectorFlowQuery,
+    FredProvider, FredSeriesQuery,            # requires free FRED_API_KEY
+    YahooQuoteProvider, QuoteSnapshotQuery,   # batch intraday snapshots, stdlib
     gather,
 )
 
@@ -161,6 +164,8 @@ wb = WorldBankProvider()
 yf = YFinanceProvider()  # requires uv pip install yfinance
 fear_greed = FearGreedProvider()
 eastmoney = EastmoneyProvider()  # China A-share: quotes, OHLCV, fund flow, sector rotation
+fred = FredProvider()  # reads FRED_API_KEY env var (free key)
+quotes = YahooQuoteProvider()  # batch intraday snapshots, stdlib only
 
 result = gather({
     "pm_events": lambda: pm.list_events(PolymarketEventQuery(slug_contains="...", limit=10)),
@@ -188,9 +193,13 @@ result = gather({
     "cn_stock": lambda: eastmoney.get_quote(EastmoneyQuoteQuery(symbol="002156")),
     "cn_flow": lambda: eastmoney.get_fund_flow(EastmoneyFundFlowQuery(symbol="002156", limit=10)),
     "cn_sectors": lambda: eastmoney.list_sector_fund_flow(EastmoneySectorFlowQuery(limit=15)),
-    # Web search runs in parallel with structured providers
-    "vix": lambda: web.search("VIX index current level"),
-    "hy_spread": lambda: web.search("US high yield bond spread OAS"),
+    # Official economic series via FRED (preferred over web search for these)
+    "vix": lambda: fred.get_series(FredSeriesQuery(series_id="VIXCLS", limit=30)),
+    "hy_spread": lambda: fred.get_series(FredSeriesQuery(series_id="BAMLH0A0HYM2", limit=30)),
+    # Batch intraday cross-section in one call
+    "snapshot": lambda: quotes.get_snapshots(QuoteSnapshotQuery(symbols=("SPY", "QQQ", "GC=F"))),
+    # Web search still covers what no structured provider has (MOVE, CDS, BDI ...)
+    "move": lambda: web.search("MOVE index current level"),
 })
 
 # Partial failures don't affect other results
@@ -223,9 +232,11 @@ if chain:
 | YFinanceProvider | US options chains | IV, Greeks, put/call ratio, max pain | yfinance |
 | **FearGreedProvider** | **Market sentiment** | **CNN 7-signal composite → 0-100 score** | **stdlib** |
 | **EastmoneyProvider** | **China A-share** | **Quotes, OHLCV, order-size fund flow, sector rotation** | **stdlib** |
+| **FredProvider** | **Official economic series** | **VIX close, HY OAS, curve spreads, breakevens, CPI via the FRED API** | **stdlib (free API key)** |
+| **YahooQuoteProvider** | **Batch intraday quotes** | **Price / prev close / open / day range / volume snapshot for N symbols in one call** | **stdlib** |
 | CMEFedWatchProvider | Rate probabilities | **Currently 403-blocked by CME — use Kalshi `KXFED`** | stdlib |
 
-> 13 out of 15 providers have zero external dependencies and zero API keys. YahooPriceProvider and YFinanceProvider require `pip install yfinance`.
+> 15 out of 17 providers have zero external dependencies. YahooPriceProvider and YFinanceProvider require `pip install yfinance`; FredProvider requires a free API key — register at https://fredaccount.stlouisfed.org/apikeys and set `FRED_API_KEY`.
 
 **WebSearchProvider usage:**
 - `web.search("query")` → returns `WebSearchResult` (search summary) — render with `.text()`
@@ -349,4 +360,6 @@ Four analysis dimensions:
 - BIS `get_credit_to_gdp()` returns the **gap** (deviation from long-run trend, e.g. US ≈ -12pp), not the raw credit-to-GDP ratio (≈ 140%). Pass `series=CREDIT_GAP_SERIES["ratio"]` if you want the level instead. A double-digit positive gap is the classic credit-bubble warning
 - EastmoneyProvider takes bare 6-digit A-share codes; `to_secid()` resolves the exchange (`6xxxxx`/`5xxxxx`/`9xxxxx` → Shanghai, everything else → Shenzhen). Fund flow amounts are CNY and publish after the close. `main_net` = `extra_large_net` + `large_net`, i.e. institutional; `medium`/`small` are retail
 - Eastmoney throttles per source IP; quotes / fund flow / sectors fall back to its delay host automatically. `get_history` sources from Tencent first and only falls back to Eastmoney, since Eastmoney's history host is the one it throttles hardest — that means `turnover_cny` is `None` on bars that came from Tencent, but the OHLCV is complete
+- FredProvider needs a free API key: register at https://fredaccount.stlouisfed.org/apikeys and set `FRED_API_KEY` (or pass `api_key=`). Prefer FRED series over web search for VIX/OAS/spreads/CPI — structured, official, stable. Note the publication lag: `VIXCLS` is end-of-day close (not intraday), CPI is monthly
+- YahooQuoteProvider fetches a many-symbol intraday cross-section (price, previous close, open, day range, volume, quote timestamp) concurrently in one `get_snapshots` call — stdlib only, no yfinance. Per-symbol failures land in `batch.errors` without poisoning the rest; index symbols like `^VIX` are URL-encoded automatically. Same underlying source as YahooPriceProvider — the two count as ONE source, not independent confirmation
 - When reporting dollar amounts, use `USD` instead of `$` to avoid markdown renderers interpreting `$...$` as LaTeX

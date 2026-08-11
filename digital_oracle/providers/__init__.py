@@ -56,6 +56,14 @@ from .eastmoney import (
     EastmoneySectorFlowQuery,
     to_secid,
 )
+from .fred import (
+    FredObservation,
+    FredProvider,
+    FredSearchQuery,
+    FredSeries,
+    FredSeriesInfo,
+    FredSeriesQuery,
+)
 from .kalshi import (
     KalshiEvent,
     KalshiMarket,
@@ -74,6 +82,12 @@ from .polymarket import (
     PolymarketProvider,
 )
 from .prices import PriceBar, PriceHistory, PriceHistoryQuery
+from .quotes import (
+    QuoteSnapshot,
+    QuoteSnapshotBatch,
+    QuoteSnapshotQuery,
+    YahooQuoteProvider,
+)
 from .stooq import StooqProvider
 from .yahoo import YahooPriceProvider
 from .treasury import (
@@ -169,6 +183,12 @@ __all__ = [
     "FearGreedSnapshot",
     "FedMeetingProbability",
     "FedRateProb",
+    "FredObservation",
+    "FredProvider",
+    "FredSearchQuery",
+    "FredSeries",
+    "FredSeriesInfo",
+    "FredSeriesQuery",
     "KalshiEvent",
     "KalshiMarket",
     "KalshiMarketQuery",
@@ -191,6 +211,9 @@ __all__ = [
     "PriceHistory",
     "PriceHistoryQuery",
     "ProviderMetadata",
+    "QuoteSnapshot",
+    "QuoteSnapshotBatch",
+    "QuoteSnapshotQuery",
     "SignalProvider",
     "StooqProvider",
     "USTreasuryProvider",
@@ -206,6 +229,7 @@ __all__ = [
     "WorldBankResult",
     "YFinanceProvider",
     "YahooPriceProvider",
+    "YahooQuoteProvider",
     "YieldCurveQuery",
     "YieldCurveSnapshot",
     "YieldPoint",
