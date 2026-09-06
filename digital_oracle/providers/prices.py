@@ -11,6 +11,8 @@ class PriceBar:
     low: float
     close: float
     volume: float | None = None
+    adj_close: float | None = None   # 复权收盘（日线；yfinance auto_adjust=False 的 "Adj Close"）；close 为未复权
+    time: str | None = None          # 盘中 K 线的时间戳（ISO 8601 带时区）；日线为 None
 
 
 @dataclass
@@ -42,3 +44,4 @@ class PriceHistoryQuery:
     start_date: str | None = None
     end_date: str | None = None
     limit: int | None = None
+    prepost: bool = False            # 盘中间隔时是否含盘前盘后
