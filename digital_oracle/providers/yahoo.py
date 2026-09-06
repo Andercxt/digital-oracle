@@ -19,7 +19,9 @@ from .base import ProviderError, ProviderParseError, SignalProvider
 from .prices import PriceBar, PriceHistory, PriceHistoryQuery
 
 # Map PriceHistoryQuery interval codes to yfinance interval strings
-_INTERVAL_MAP = {"d": "1d", "w": "1wk", "m": "1mo"}
+_INTERVAL_MAP = {"d": "1d", "w": "1wk", "m": "1mo",
+                 "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "60m": "60m"}
+_INTRADAY_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "60m": 60}
 
 
 def _limit_to_period(limit: int | None, interval: str) -> str:
@@ -30,6 +32,14 @@ def _limit_to_period(limit: int | None, interval: str) -> str:
     """
     if limit is None or limit <= 0:
         return "max"
+
+    if interval in _INTRADAY_MINUTES:          # 盘中：按每日约 390 分钟常规时段折算天数（含盘前盘后时按 960 分钟）
+        days = limit * _INTRADAY_MINUTES[interval] / 390.0 * 1.5 + 1
+        if days <= 1:
+            return "1d"
+        if days <= 5 or interval == "1m":     # yfinance 1 分钟线最多 7 天
+            return "5d"
+        return "1mo"
 
     if interval in ("w", "1wk"):
         days = limit * 7
@@ -109,9 +119,16 @@ class _YFinancePriceFetcher:
         *,
         period: str,
         interval: str,
+        start: str | None = None,
+        end: str | None = None,
+        prepost: bool = False,
     ) -> list[dict[str, Any]]:
         t = self._yf.Ticker(symbol)
-        df = t.history(period=period, interval=interval)
+        kwargs: dict[str, Any] = {"interval": interval, "prepost": prepost, "auto_adjust": False}
+        if start or end:
+            df = t.history(start=start, end=end, **kwargs)
+        else:
+            df = t.history(period=period, **kwargs)
 
         rows: list[dict[str, Any]] = []
         for idx, row in df.iterrows():
@@ -152,14 +169,25 @@ class YahooPriceProvider(SignalProvider):
         yf_interval = _INTERVAL_MAP.get(interval)
         if yf_interval is None:
             raise ValueError(
-                f"unsupported interval: {query.interval!r} (use 'd', 'w', or 'm')"
+                f"unsupported interval: {query.interval!r} (use 'd', 'w', 'm' or an intraday code 1m/5m/15m/30m/1h)"
             )
 
         symbol = query.symbol.strip()
         period = _limit_to_period(query.limit, interval)
+        intraday = interval in _INTRADAY_MINUTES
+
+        # 日线沿用 period 抓取＋事后按日期过滤（与旧行为逐字节一致）；盘中才把日期窗与 prepost 传给抓取器——
+        # yfinance 的 end 为开区间，故 end_date 加一天以含当日。
+        extra: dict[str, Any] = {}
+        if intraday and (query.start_date or query.end_date or query.prepost):
+            end_excl = None
+            if query.end_date:
+                import datetime as _dt  # noqa: PLC0415
+                end_excl = (_dt.date.fromisoformat(query.end_date) + _dt.timedelta(days=1)).isoformat()
+            extra = {"start": query.start_date, "end": end_excl, "prepost": query.prepost}
 
         raw_rows = self._fetcher.fetch_history(
-            symbol, period=period, interval=yf_interval
+            symbol, period=period, interval=yf_interval, **extra
         )
 
         bars: list[PriceBar] = []
@@ -186,6 +214,9 @@ class YahooPriceProvider(SignalProvider):
 
             volume_raw = row.get("Volume")
             volume = float(volume_raw) if volume_raw is not None else None
+            adj_raw = row.get("Adj Close")
+            adj_close = float(adj_raw) if adj_raw is not None else None
+            time_str = dt.isoformat() if (intraday and hasattr(dt, "isoformat")) else None
 
             bars.append(
                 PriceBar(
@@ -195,6 +226,8 @@ class YahooPriceProvider(SignalProvider):
                     low=float(low_price),
                     close=float(close_price),
                     volume=volume,
+                    adj_close=adj_close,
+                    time=time_str,
                 )
             )
 
